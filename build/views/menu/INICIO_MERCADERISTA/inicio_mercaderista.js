@@ -820,27 +820,73 @@ function mercaderista_subir_foto_hex(fileComp, nameOut) {
     });
 }
 
+function mercaderista_subir_foto_normal(fileComp, nameOut) {
+    const formData = new FormData();
+    formData.append('file', fileComp, nameOut);
+    formData.append('filename', nameOut);
+    formData.append('folder', MERCADERISTA_STORAGE_FOLDER);
+    formData.append('overwrite', 'true');
+
+    return axios.post('/storage/upload-file', formData, {
+        timeout: 120000,
+    }).then((resp) => {
+        if (!resp.data || resp.data.ok !== true) throw new Error(resp.data?.error || 'upload');
+        return nameOut;
+    }).catch((err) => {
+        console.warn('[mercaderista] upload-file fallo, intentando hex', err?.response?.status || err?.message);
+        return mercaderista_subir_foto_hex(fileComp, nameOut);
+    });
+}
+
+function mercaderista_subir_foto_directa(fileComp, nameOut) {
+    return axios.post('/storage/direct-upload-init', {
+        token: TOKEN,
+        filename: nameOut,
+        folder: MERCADERISTA_STORAGE_FOLDER,
+        overwrite: true,
+    }, { timeout: 60000 }).then((resp) => {
+        if (!resp.data || resp.data.ok !== true) {
+            throw new Error(resp.data?.error || 'direct-upload-init');
+        }
+        const d = resp.data;
+        const params = new URLSearchParams();
+        params.set('auth', d.auth);
+        params.set('path', d.path);
+        params.set('overwrite', d.overwrite ? '1' : '0');
+        const uploadUrl = `${d.upload_url}?${params.toString()}`;
+
+        const fd = new FormData();
+        fd.append('filename', nameOut);
+        fd.append('file', fileComp, nameOut);
+
+        return axios.post(uploadUrl, fd, {
+            timeout: 120000,
+            withCredentials: false,
+        }).then((upResp) => {
+            const body = upResp && upResp.data;
+            if (body && Number(body.result) === 0) return nameOut;
+            const msg = body && (body.error || body.errormsg) ? (body.error || body.errormsg) : 'pCloud upload';
+            throw new Error(msg);
+        });
+    });
+}
+
 function mercaderista_subir_foto(file, filename) {
     if (!file) return Promise.reject(new Error('foto requerida'));
 
     return mercaderista_comprimir_foto(file).then((fileComp) => {
         const nameOut = String(filename || fileComp.name || 'foto.jpg').replace(/\.[^.]+$/, '.jpg');
-        const formData = new FormData();
-        formData.append('file', fileComp, nameOut);
-        formData.append('filename', nameOut);
-        formData.append('folder', MERCADERISTA_STORAGE_FOLDER);
-        formData.append('overwrite', 'true');
+        const useDirect = typeof subida_fotos_directa_activa === 'function'
+            ? subida_fotos_directa_activa()
+            : (String(get_setting('SUBIDA FOTOS DIRECTA/NORMAL', 'NO')).toUpperCase() === 'SI');
 
-        // No forzar Content-Type: el navegador debe poner el boundary de multipart
-        return axios.post('/storage/upload-file', formData, {
-            timeout: 120000,
-        }).then((resp) => {
-            if (!resp.data || resp.data.ok !== true) throw new Error(resp.data?.error || 'upload');
-            return nameOut;
-        }).catch((err) => {
-            // Fallback al endpoint hex (compatible) si multipart falla
-            console.warn('[mercaderista] upload-file fallo, intentando hex', err?.response?.status || err?.message);
-            return mercaderista_subir_foto_hex(fileComp, nameOut);
+        if (!useDirect) {
+            return mercaderista_subir_foto_normal(fileComp, nameOut);
+        }
+
+        return mercaderista_subir_foto_directa(fileComp, nameOut).catch((err) => {
+            console.warn('[mercaderista] subida directa fallo, modo normal', err?.response?.status || err?.message || err);
+            return mercaderista_subir_foto_normal(fileComp, nameOut);
         });
     });
 }

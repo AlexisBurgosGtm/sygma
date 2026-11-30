@@ -216,6 +216,7 @@
         if (o.indexOf('STOCK') >= 0) return 'fa-warehouse';
         if (o.indexOf('OFERTA') >= 0) return 'fa-tags';
         if (o.indexOf('VENDEDOR') >= 0) return 'fa-user-tie';
+        if (o.indexOf('SUBIDA') >= 0 || o.indexOf('FOTO') >= 0) return 'fa-cloud-upload';
         return 'fa-sliders-h';
     }
 
@@ -225,6 +226,7 @@
         if (v === 'SI' || v === 'NO') return true;
         if (o.indexOf('PERMITE ') === 0) return true;
         if (o.indexOf('APLICA ') === 0) return true;
+        if (o.indexOf('SUBIDA ') === 0) return true;
         return false;
     }
 
@@ -238,6 +240,9 @@
         }
         if (up === 'APLICA OFERTAS EN VENDEDORES') {
             return 'Si está en SI, las ofertas se aplican en pedidos de vendedores.';
+        }
+        if (up === 'SUBIDA FOTOS DIRECTA/NORMAL') {
+            return 'NO = subida actual vía Render/WebDAV. SI = el mercaderista sube el archivo directo a pCloud (API, token ~7 min); Render solo autoriza.';
         }
         return 'Pulse el distintivo para cambiar entre SI y NO. El cambio se guarda al instante.';
     }
@@ -391,6 +396,38 @@
                         </div>
                     </div>
                 </div>
+
+                <div class="row mt-1">
+                    <div class="col-lg-6 col-12 mb-3">
+                        <div class="config-panel-card">
+                            <div class="config-panel-head">
+                                <i class="fal fa-database mr-1"></i> DOCUMENTOS — respaldo JSONDOCPRODUCTOS
+                            </div>
+                            <div class="card-body">
+                                <small class="text-muted d-block mb-2">
+                                    Deja en <code>NULL</code> la columna <strong>JSONDOCPRODUCTOS</strong> de todos los documentos del mes/año elegidos.
+                                    No borra filas ni modifica <strong>DOCPRODUCTOS</strong>.
+                                </small>
+                                <div class="row">
+                                    <div class="col-6">
+                                        <label class="small" for="configJsonBackupMes">Mes</label>
+                                        <select class="form-control" id="configJsonBackupMes" aria-label="Mes"></select>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="small" for="configJsonBackupAnio">Año</label>
+                                        <select class="form-control" id="configJsonBackupAnio" aria-label="Año"></select>
+                                    </div>
+                                </div>
+                                <div class="d-flex align-items-center flex-wrap mt-3" style="gap:8px">
+                                    <button type="button" class="btn btn-outline-danger hand" id="btnJsonBackupClear">
+                                        <i class="fal fa-eraser mr-1"></i> Eliminar backup json
+                                    </button>
+                                    <small class="text-muted" id="lbJsonBackupClearStatus"></small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
             </div>
         `;
             }
@@ -406,7 +443,8 @@
         var list = Array.isArray(rows) ? rows.slice() : [];
         var defaults = [
             { OPCION: 'PERMITE VISTA PESTAÑAS', VALOR: 'NO' },
-            { OPCION: 'APLICA OFERTAS EN VENDEDORES', VALOR: 'NO' }
+            { OPCION: 'APLICA OFERTAS EN VENDEDORES', VALOR: 'NO' },
+            { OPCION: 'SUBIDA FOTOS DIRECTA/NORMAL', VALOR: 'NO' }
         ];
         defaults.forEach(function (def) {
             var exists = list.some(function (r) {
@@ -692,6 +730,103 @@
             });
     }
 
+    function config_init_json_backup_selects() {
+        var selMes = document.getElementById('configJsonBackupMes');
+        var selAnio = document.getElementById('configJsonBackupAnio');
+        if (!selMes || !selAnio) return;
+
+        var meses = [
+            'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+            'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+        ];
+        var now = new Date();
+        var anioActual = now.getFullYear();
+        var mesActual = now.getMonth() + 1;
+
+        selMes.innerHTML = meses.map(function (nombre, idx) {
+            var val = idx + 1;
+            return '<option value="' + val + '">' + nombre + '</option>';
+        }).join('');
+
+        var aniosHtml = '';
+        var desde = anioActual;
+        var hasta = anioActual - 20;
+        for (var y = desde; y >= hasta; y--) {
+            aniosHtml += '<option value="' + y + '">' + y + '</option>';
+        }
+        selAnio.innerHTML = aniosHtml;
+
+        var mesPrev = mesActual === 1 ? 12 : mesActual - 1;
+        var anioPrev = mesActual === 1 ? anioActual - 1 : anioActual;
+        selMes.value = String(mesPrev);
+        selAnio.value = String(anioPrev);
+    }
+
+    function config_nombre_mes(num) {
+        var meses = [
+            'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
+            'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
+        ];
+        var n = Number(num) || 1;
+        return meses[n - 1] || String(num);
+    }
+
+    function config_clear_jsondocproductos() {
+        var btn = document.getElementById('btnJsonBackupClear');
+        var lb = document.getElementById('lbJsonBackupClearStatus');
+        var selMes = document.getElementById('configJsonBackupMes');
+        var selAnio = document.getElementById('configJsonBackupAnio');
+        if (!selMes || !selAnio) return;
+
+        var mes = Number(selMes.value);
+        var anio = Number(selAnio.value);
+        if (!mes || mes < 1 || mes > 12 || !anio) {
+            F.AvisoError('Seleccione mes y año válidos');
+            return;
+        }
+
+        var titulo = config_nombre_mes(mes) + ' ' + anio;
+        F.Confirmacion(
+            '¿Vaciar JSONDOCPRODUCTOS en DOCUMENTOS de ' + titulo
+            + '? DOCPRODUCTOS y el resto de columnas no cambian. No se puede deshacer.'
+        ).then(function (ok) {
+            if (ok !== true) return;
+
+            if (btn) {
+                btn.disabled = true;
+                btn.innerHTML = '<i class="fal fa-spinner fa-spin mr-1"></i> Eliminando...';
+            }
+            if (lb) lb.textContent = 'Procesando...';
+
+            axios.post(GlobalUrlCalls + '/config/clear_jsondocproductos_month', {
+                token: TOKEN,
+                mes: mes,
+                anio: anio,
+            }, { timeout: 600000 })
+                .then(function (response) {
+                    var data = response.data || {};
+                    if (data.ok !== true) throw new Error(data.error || 'error');
+                    var n = Number(data.documentos_actualizados) || 0;
+                    var msg = 'Listo: ' + n + ' documento(s) sin backup JSON en ' + titulo + '.';
+                    if (lb) lb.textContent = msg;
+                    F.Aviso(msg);
+                })
+                .catch(function (err) {
+                    var apiMsg = (err && err.response && err.response.data && err.response.data.error)
+                        || (err && err.message)
+                        || 'No se pudo limpiar JSONDOCPRODUCTOS';
+                    if (lb) lb.textContent = 'Error: ' + apiMsg;
+                    F.AvisoError(apiMsg);
+                })
+                .finally(function () {
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.innerHTML = '<i class="fal fa-eraser mr-1"></i> Eliminar backup json';
+                    }
+                });
+        });
+    }
+
     function config_stock2_rebuild() {
         var btn = document.getElementById('btnStock2Rebuild');
         var lb = document.getElementById('lbStock2RebuildStatus');
@@ -739,8 +874,10 @@
         document.title = 'Configuraciones Generales';
         config_cargar_settings();
         document.getElementById('btnConfigReload')?.addEventListener('click', config_cargar_settings);
+        config_init_json_backup_selects();
         document.getElementById('btnStock2Rebuild')?.addEventListener('click', config_stock2_rebuild);
         document.getElementById('btnWebdavTest')?.addEventListener('click', config_webdav_test);
+        document.getElementById('btnJsonBackupClear')?.addEventListener('click', config_clear_jsondocproductos);
     }
 
     function destroyView() {}

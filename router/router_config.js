@@ -2,6 +2,8 @@ const execute = require('./../connection');
 const express = require('express');
 const router = express.Router();
 const bitacora = require('../services/bitacoraEliminaciones');
+const settingsGlobal = require('../services/settingsGlobal');
+const jsonDocBackup = require('../services/documentosJsonBackup');
 
 const OPCION_REASIGN_CLIENTE_PEDIDO = 'VENDEDOR REASIGNAR CLIENTE PEDIDO';
 
@@ -67,6 +69,13 @@ router.post("/settings_list", async (req, res) => {
             )
                 INSERT INTO SETTINGS (OPCION, VALOR) VALUES (N'APLICA OFERTAS EN VENDEDORES', N'NO');
         `, token);
+        await execute.get_data_qry(`
+            IF NOT EXISTS (
+                SELECT 1 FROM SETTINGS
+                WHERE UPPER(LTRIM(RTRIM(OPCION))) = N'SUBIDA FOTOS DIRECTA/NORMAL'
+            )
+                INSERT INTO SETTINGS (OPCION, VALOR) VALUES (N'SUBIDA FOTOS DIRECTA/NORMAL', N'NO');
+        `, token);
     } catch (e) {
         console.error('[config/settings_list] ensure PERMITE VISTA PESTAÑAS', e && e.message ? e.message : e);
     }
@@ -92,6 +101,9 @@ router.post("/settings_update", async (req, res) => {
         ELSE
             INSERT INTO SETTINGS (OPCION, VALOR) VALUES ('${opc}', '${v}');
     `;
+    if (opc.toUpperCase() === settingsGlobal.OPCION_SUBIDA_FOTOS_DIRECTA.toUpperCase()) {
+        settingsGlobal.invalidateSubidaFotosDirectaCache();
+    }
     execute.QueryToken(res, qry, token);
 });
 
@@ -156,6 +168,23 @@ router.post('/bitacora_list', async (req, res) => {
     } catch (e) {
         console.error('[config/bitacora_list]', e && e.message ? e.message : e);
         res.send({ ok: false, error: 'No se pudo cargar la bitácora', recordset: [] });
+    }
+});
+
+/** Vacía JSONDOCPRODUCTOS en DOCUMENTOS del mes/año (no toca DOCPRODUCTOS ni otras columnas). */
+router.post('/clear_jsondocproductos_month', async (req, res) => {
+    const { token, mes, anio } = req.body || {};
+    if (!token) {
+        res.send({ ok: false, error: 'token requerido' });
+        return;
+    }
+    try {
+        const data = await jsonDocBackup.clearJsonDocProductosMonth(token, mes, anio);
+        res.send({ ok: true, ...data });
+    } catch (e) {
+        const msg = e && e.message ? e.message : 'No se pudo limpiar JSONDOCPRODUCTOS';
+        console.error('[config/clear_jsondocproductos_month]', msg);
+        res.send({ ok: false, error: msg });
     }
 });
 

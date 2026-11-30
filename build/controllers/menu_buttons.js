@@ -261,6 +261,20 @@
                                     
                                 </ul>
                             </li>
+
+                            <li>
+                                <a title="Contabilidad" data-filter-tags="contabilidad facturacion electronica fel">
+                                    <i class="fal fa-balance-scale"></i>
+                                    <span class="nav-link-text">CONTABILIDAD</span>
+                                </a>
+                                <ul>
+                                    <li>
+                                        <a title="Facturación electrónica" data-filter-tags="contabilidad facturacion electronica fel" href="#" onclick="Menu.facturacion_electronica()">
+                                            <span class="nav-link-text">FACTURACION ELECTRONICA</span>
+                                        </a>
+                                    </li>
+                                </ul>
+                            </li>
         
                             <li>
                                 <a title="Theme Settings" data-filter-tags="theme settings">

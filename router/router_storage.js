@@ -3,6 +3,8 @@ const router = express.Router();
 const multer = require('multer');
 const storage = require('../services/webdavStorage');
 const superUser = require('../services/superUser');
+const settingsGlobal = require('../services/settingsGlobal');
+const pcloudDirect = require('../services/pcloudDirectUpload');
 
 const upload = multer({
     storage: multer.memoryStorage(),
@@ -81,6 +83,43 @@ router.post('/upload', async (req, res) => {
     } catch (err) {
         console.error('[storage/upload]', err.message);
         sendError(res, err, 'No se pudo subir el archivo');
+    }
+});
+
+router.post('/direct-upload-init', async (req, res) => {
+    try {
+        const { token, filename, folder, remote_path, overwrite } = req.body || {};
+        if (!token) {
+            return res.status(401).send({ ok: false, error: 'token requerido', code: 'UNAUTHORIZED' });
+        }
+
+        const directEnabled = await settingsGlobal.isSubidaFotosDirectaEnabled(token);
+        if (!directEnabled) {
+            return res.status(403).send({
+                ok: false,
+                error: 'Subida directa desactivada. En SETTINGS use SUBIDA FOTOS DIRECTA/NORMAL = SI.',
+                code: 'DIRECT_UPLOAD_DISABLED',
+            });
+        }
+
+        if (!filename && !remote_path) {
+            return res.status(400).send({ ok: false, error: 'filename o remote_path requerido', code: 'INVALID_FILENAME' });
+        }
+
+        const session = await pcloudDirect.createDirectUploadSession({
+            filename,
+            folder,
+            remote_path,
+            overwrite,
+        });
+
+        res.send({
+            ok: true,
+            ...session,
+        });
+    } catch (err) {
+        console.error('[storage/direct-upload-init]', err.message || err);
+        sendError(res, err, 'No se pudo preparar la subida directa');
     }
 });
 

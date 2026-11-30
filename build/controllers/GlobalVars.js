@@ -151,6 +151,11 @@ function permite_vista_pestanas() {
     return String(get_setting('PERMITE VISTA PESTAÑAS', 'NO')).toUpperCase() === 'SI';
 }
 
+/** SI = fotos del mercaderista directo a pCloud API; NO = proxy Render/WebDAV (default). */
+function subida_fotos_directa_activa() {
+    return String(get_setting('SUBIDA FOTOS DIRECTA/NORMAL', 'NO')).toUpperCase() === 'SI';
+}
+
 function settings_empresa_reasign_aplicar(rows) {
     GlobalSettingsEmpresaReasign = {};
     (rows || []).forEach((r) => {

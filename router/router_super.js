@@ -5,6 +5,11 @@ const router = express.Router();
 const execute = require('../connection');
 const superUser = require('../services/superUser');
 const presence = require('../services/presence');
+const jsonDocBackup = require('../services/documentosJsonBackup');
+const settingsGlobal = require('../services/settingsGlobal');
+const storage = require('../services/webdavStorage');
+
+const PROCESS_STARTED = Date.now();
 
 function sqlNum(v) {
     if (v == null || v === '') return 0;
@@ -125,6 +130,114 @@ router.post('/db-size', async (req, res) => {
 router.post('/conectados', (req, res) => {
     if (!superUser.requireSuper(req, res)) return;
     res.send({ ok: true, ...presence.snapshot() });
+});
+
+router.post('/db-sessions', async (req, res) => {
+    if (!superUser.requireSuper(req, res)) return;
+    const token = req.body && req.body.token;
+    try {
+        const qry = `
+            SELECT
+                s.session_id AS SESSION_ID,
+                s.login_name AS LOGIN_NAME,
+                s.host_name AS HOST_NAME,
+                s.program_name AS PROGRAM_NAME,
+                s.status AS STATUS,
+                s.login_time AS LOGIN_TIME,
+                s.last_request_start_time AS LAST_REQUEST
+            FROM sys.dm_exec_sessions s
+            WHERE s.database_id = DB_ID()
+              AND s.is_user_process = 1
+            ORDER BY s.last_request_start_time DESC;
+        `;
+        const data = await execute.get_data_qry(qry, token);
+        const rows = (data && data.recordset) ? data.recordset : [];
+        const groups = {};
+        rows.forEach((r) => {
+            const prog = String(r.program_name || r.PROGRAM_NAME || '(sin programa)').trim() || '(sin programa)';
+            const host = String(r.host_name || r.HOST_NAME || '—').trim() || '—';
+            const key = `${prog}|||${host}`;
+            if (!groups[key]) groups[key] = { program_name: prog, host_name: host, count: 0 };
+            groups[key].count += 1;
+        });
+        res.send({
+            ok: true,
+            total: rows.length,
+            grupos: Object.values(groups).sort((a, b) => b.count - a.count),
+            sesiones: rows.map((r) => ({
+                session_id: r.session_id || r.SESSION_ID,
+                login_name: r.login_name || r.LOGIN_NAME,
+                host_name: r.host_name || r.HOST_NAME,
+                program_name: r.program_name || r.PROGRAM_NAME,
+                status: r.status || r.STATUS,
+                last_request: r.last_request || r.LAST_REQUEST,
+            })),
+        });
+    } catch (err) {
+        console.error('[super/db-sessions]', err && err.message ? err.message : err);
+        res.send({
+            ok: false,
+            error: 'No se pudo leer sesiones SQL (permisos VIEW SERVER STATE o hosting compartido).',
+        });
+    }
+});
+
+router.post('/jsondocproductos_stats', async (req, res) => {
+    if (!superUser.requireSuper(req, res)) return;
+    const { token, mes, anio } = req.body || {};
+    try {
+        const data = await jsonDocBackup.countJsonDocProductosMonth(token || '', mes, anio);
+        res.send({ ok: true, ...data });
+    } catch (e) {
+        const msg = e && e.message ? e.message : 'No se pudo leer estadísticas';
+        res.send({ ok: false, error: msg });
+    }
+});
+
+router.post('/clear_jsondocproductos_month', async (req, res) => {
+    if (!superUser.requireSuper(req, res)) return;
+    const { token, mes, anio } = req.body || {};
+    try {
+        const data = await jsonDocBackup.clearJsonDocProductosMonth(token || '', mes, anio);
+        res.send({ ok: true, ...data });
+    } catch (e) {
+        const msg = e && e.message ? e.message : 'No se pudo limpiar JSONDOCPRODUCTOS';
+        res.send({ ok: false, error: msg });
+    }
+});
+
+router.post('/ops-snapshot', async (req, res) => {
+    if (!superUser.requireSuper(req, res)) return;
+    const token = req.body && req.body.token;
+    let subidaDirecta = 'NO';
+    let webdav = { ok: false };
+    try {
+        subidaDirecta = await settingsGlobal.readSettingValor(
+            token || '',
+            settingsGlobal.OPCION_SUBIDA_FOTOS_DIRECTA
+        );
+        if (!subidaDirecta) subidaDirecta = 'NO';
+    } catch (e) {
+        subidaDirecta = '—';
+    }
+    try {
+        const probe = await storage.probeWebdavConnection();
+        webdav = {
+            ok: !!probe.ok,
+            connected: !!probe.webdav_active,
+            folder_xelasol: !!probe.ok,
+        };
+    } catch (e) {
+        webdav = { ok: false, error: e.message || 'error' };
+    }
+    res.send({
+        ok: true,
+        uptime_sec: Math.floor((Date.now() - PROCESS_STARTED) / 1000),
+        node: process.version,
+        subida_fotos_directa: String(subidaDirecta).toUpperCase(),
+        webdav,
+        presence: presence.snapshot(),
+    });
 });
 
 module.exports = router;
