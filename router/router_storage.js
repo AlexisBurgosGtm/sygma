@@ -212,6 +212,52 @@ router.post('/file', async (req, res) => {
     }
 });
 
+function sendHealth(res, report, err, fallback) {
+    if (err) {
+        console.error(fallback, err.message || err);
+        return res.status(503).send({
+            ok: false,
+            error: err.message || fallback,
+            code: err.code || 'HEALTH_CHECK_FAILED',
+        });
+    }
+    const status = report && report.ok ? 200 : 503;
+    res.status(status).send({
+        ok: !!(report && report.ok),
+        ...report,
+    });
+}
+
+/** Prueba conectividad WebDAV (modo normal: cliente → servicio → WebDAV, o prueba directa del endpoint DAV). */
+router.get('/health/webdav', async (req, res) => {
+    try {
+        const report = await storage.probeWebdavUploadHealth();
+        sendHealth(res, report);
+    } catch (err) {
+        sendHealth(res, null, err, '[storage/health/webdav]');
+    }
+});
+
+/** Prueba subida interna del servicio (uploadFromBuffer como /storage/upload-file). */
+router.get('/health/servicio', async (req, res) => {
+    try {
+        const report = await storage.probeServerUploadHealth();
+        sendHealth(res, report);
+    } catch (err) {
+        sendHealth(res, null, err, '[storage/health/servicio]');
+    }
+});
+
+/** Prueba subida directa (init + uploadfile pCloud, sin TOKEN de la app). */
+router.get('/health/directa', async (req, res) => {
+    try {
+        const report = await pcloudDirect.probeDirectUploadHealth();
+        sendHealth(res, report);
+    } catch (err) {
+        sendHealth(res, null, err, '[storage/health/directa]');
+    }
+});
+
 router.post('/test-webdav', async (req, res) => {
     try {
         const report = await storage.runWebdavSelfTest();

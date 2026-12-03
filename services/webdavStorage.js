@@ -471,6 +471,135 @@ async function probeWebdavConnection() {
     };
 }
 
+/** GET /storage/health/webdav — conectividad y credenciales hacia el WebDAV de pCloud (sin pasar por upload del servicio). */
+async function probeWebdavUploadHealth() {
+    const checks = [];
+    let server = null;
+    let user_masked = '';
+
+    try {
+        const cfg = getStorageConfig();
+        server = cfg.server;
+        user_masked = maskStorageUser(cfg.username);
+        checks.push({ name: 'config', ok: true, detail: user_masked });
+    } catch (err) {
+        checks.push({ name: 'config', ok: false, detail: err.message || 'STORAGE_CONFIG' });
+        return {
+            ok: false,
+            mode: 'webdav',
+            description: 'Subida mediante API WebDAV de pCloud',
+            checks,
+            server: null,
+            user_masked: '',
+        };
+    }
+
+    try {
+        const auth = await authHintForSelfTest();
+        const authOk = auth.indexOf('aceptadas') >= 0;
+        checks.push({ name: 'credentials', ok: authOk, detail: auth });
+    } catch (err) {
+        checks.push({ name: 'credentials', ok: false, detail: err.message || 'error' });
+    }
+
+    let probe = { ok: false, webdav_active: false, checks: [], diagnose: null, recommended_server: null };
+    try {
+        probe = await probeWebdavConnection();
+        checks.push({
+            name: 'carpeta_xelasol',
+            ok: !!probe.ok,
+            detail: probe.ok ? 'PROPFIND /XELASOL/ OK' : 'sin acceso DAV a /XELASOL/',
+        });
+    } catch (err) {
+        checks.push({ name: 'carpeta_xelasol', ok: false, detail: err.message || 'error' });
+    }
+
+    const credOk = checks.find((c) => c.name === 'credentials' && c.ok);
+    const ok = !!(probe.ok && credOk);
+
+    return {
+        ok,
+        mode: 'webdav',
+        description: 'Subida mediante API WebDAV de pCloud',
+        server,
+        user_masked,
+        webdav_active: !!probe.webdav_active,
+        recommended_server: probe.recommended_server,
+        diagnose: probe.diagnose,
+        propfind_checks: probe.checks,
+        checks,
+        tested_at: new Date().toISOString(),
+    };
+}
+
+/** GET /storage/health/servicio — el servicio Node sube un archivo de prueba vía uploadFromBuffer. */
+async function probeServerUploadHealth() {
+    const checks = [];
+    const filename = `_xelasol_health_service_${Date.now()}.txt`;
+
+    try {
+        getStorageConfig();
+        checks.push({ name: 'config', ok: true, detail: 'STORAGE_* configurado' });
+    } catch (err) {
+        checks.push({ name: 'config', ok: false, detail: err.message || 'STORAGE_CONFIG' });
+        return {
+            ok: false,
+            mode: 'servicio',
+            description: 'Subida desde el servicio (/storage/upload, /storage/upload-file)',
+            checks,
+            tested_at: new Date().toISOString(),
+        };
+    }
+
+    try {
+        const result = await uploadFromBuffer({
+            buffer: Buffer.from('xelasol-service-health', 'utf8'),
+            filename,
+            folder: WEBDAV_SELF_TEST_FOLDER,
+            overwrite: true,
+        });
+        const remotePath = result.remote_path || `${WEBDAV_SELF_TEST_FOLDER}/${filename}`;
+        checks.push({ name: 'uploadFromBuffer', ok: true, detail: remotePath });
+
+        let probeRemoved = false;
+        try {
+            await deleteFile({ remote_path: remotePath });
+            probeRemoved = true;
+            checks.push({ name: 'cleanup', ok: true, detail: 'archivo de prueba eliminado' });
+        } catch (cleanupErr) {
+            checks.push({
+                name: 'cleanup',
+                ok: false,
+                detail: cleanupErr.code || cleanupErr.message || 'no se pudo borrar',
+            });
+        }
+
+        return {
+            ok: true,
+            mode: 'servicio',
+            description: 'Subida desde el servicio (/storage/upload, /storage/upload-file)',
+            probe_file: probeRemoved ? null : remotePath,
+            probe_removed: probeRemoved,
+            view_url: probeRemoved ? null : (result.view_url || null),
+            checks,
+            tested_at: new Date().toISOString(),
+        };
+    } catch (err) {
+        checks.push({
+            name: 'uploadFromBuffer',
+            ok: false,
+            detail: err.code || err.message || 'error',
+        });
+        return {
+            ok: false,
+            mode: 'servicio',
+            description: 'Subida desde el servicio (/storage/upload, /storage/upload-file)',
+            checks,
+            tested_at: new Date().toISOString(),
+        };
+    }
+}
+
 async function removeRemoteFileIfExists(client, remotePath) {
     try {
         const exists = await client.exists(remotePath);
@@ -804,6 +933,8 @@ module.exports = {
     getWebdavClient,
     resetWebdavClient,
     probeWebdavConnection,
+    probeWebdavUploadHealth,
+    probeServerUploadHealth,
     runWebdavSelfTest,
     diagnoseStorageFolder,
     remoteCollectionVisible,
