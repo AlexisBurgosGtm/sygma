@@ -26,13 +26,17 @@ function sendError(res, err, fallbackMessage) {
                     ? 409
                     : (err.code === 'INVALID_HEX' || err.code === 'INVALID_PATH' || err.code === 'INVALID_FILENAME' || err.code === 'INVALID_FILE' || err.code === 'UPLOAD_PARSE' ? 400 : 500))));
 
-    res.status(status).send({
+    const body = {
         ok: false,
         error: err.message || (isConflict
             ? 'El archivo ya existe en el almacenamiento; no se pudo reemplazar. Intente de nuevo.'
             : (fallbackMessage || 'error')),
         code: isConflict ? 'STORAGE_CONFLICT' : (err.code || 'ERROR'),
-    });
+    };
+    if (err && err.api_base) body.api_base = err.api_base;
+    if (err && err.hint) body.hint = err.hint;
+    if (err && err.pcloud_result != null) body.pcloud_result = err.pcloud_result;
+    res.status(status).send(body);
 }
 
 function multerSingle(fieldName) {
@@ -115,6 +119,7 @@ router.post('/direct-upload-init', async (req, res) => {
 
         res.send({
             ok: true,
+            api_base: pcloudDirect.getPcloudApiBase(),
             ...session,
         });
     } catch (err) {

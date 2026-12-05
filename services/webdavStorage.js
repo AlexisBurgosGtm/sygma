@@ -1,4 +1,5 @@
 const path = require('path');
+const https = require('https');
 const axios = require('axios');
 const { createClient } = require('webdav');
 
@@ -37,6 +38,87 @@ function getStorageConfig() {
     return { server, username, password };
 }
 
+function getWebdavTimeoutMs() {
+    const n = Number(process.env.STORAGE_WEBDAV_TIMEOUT_MS);
+    return Number.isFinite(n) && n > 0 ? n : 120000;
+}
+
+/** Timeout del PUT según tamaño (Render → pCloud suele necesitar más de 90s en fotos). */
+function getUploadTimeoutMs(byteLength) {
+    const base = getWebdavTimeoutMs();
+    const perMb = Number(process.env.STORAGE_WEBDAV_TIMEOUT_PER_MB_MS);
+    const perMbMs = Number.isFinite(perMb) && perMb > 0 ? perMb : 90000;
+    const maxCap = Number(process.env.STORAGE_WEBDAV_TIMEOUT_MAX_MS);
+    const cap = Number.isFinite(maxCap) && maxCap > 0 ? maxCap : 300000;
+    const bytes = Number(byteLength) || 0;
+    const mb = bytes > 0 ? Math.ceil(bytes / (1024 * 1024)) : 1;
+    return Math.min(cap, Math.max(base, base + (mb - 1) * perMbMs));
+}
+
+let webdavHttpsAgent;
+
+function webdavKeepAliveEnabled() {
+    const v = String(process.env.STORAGE_WEBDAV_KEEPALIVE || 'si').trim().toLowerCase();
+    return v === 'si' || v === 'true' || v === '1' || v === 'yes';
+}
+
+function createWebdavHttpsAgent() {
+    const timeoutMs = getWebdavTimeoutMs();
+    const keepAlive = webdavKeepAliveEnabled();
+    const maxSockets = keepAlive ? 4 : 1;
+    const agentOpts = {
+        keepAlive,
+        maxSockets,
+        timeout: timeoutMs,
+        scheduling: 'fifo',
+    };
+    if (String(process.env.STORAGE_WEBDAV_FORCE_IPV4 || '').trim() === '1') {
+        agentOpts.family = 4;
+    }
+    return new https.Agent(agentOpts);
+}
+
+function getWebdavHttpsAgent() {
+    if (!webdavHttpsAgent) {
+        webdavHttpsAgent = createWebdavHttpsAgent();
+    }
+    return webdavHttpsAgent;
+}
+
+function resetWebdavTransport() {
+    clientInstance = null;
+    if (webdavHttpsAgent && typeof webdavHttpsAgent.destroy === 'function') {
+        webdavHttpsAgent.destroy();
+    }
+    webdavHttpsAgent = null;
+}
+
+function storageUploadMaxRetries() {
+    const n = Number(process.env.STORAGE_UPLOAD_RETRIES);
+    return Number.isFinite(n) && n > 0 ? Math.min(n, 12) : 5;
+}
+
+function isRetryableStorageNetworkError(err) {
+    const msg = String(err && err.message ? err.message : err);
+    const code = String(err && err.code ? err.code : '');
+    if (/ECONNRESET|ECONNABORTED|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|socket hang up/i.test(code)) {
+        return true;
+    }
+    return /ECONNRESET|ETIMEDOUT|socket hang up|secure TLS connection|TLS|network socket disconnected|timeout of \d+ms exceeded/i.test(msg);
+}
+
+function storageRetryDelayMs(attemptIndex) {
+    const base = Number(process.env.STORAGE_UPLOAD_RETRY_DELAY_MS);
+    const ms = Number.isFinite(base) && base > 0 ? base : 800;
+    return Math.min(12000, ms * attemptIndex);
+}
+
+function sleepMs(ms) {
+    return new Promise((resolve) => {
+        setTimeout(resolve, ms);
+    });
+}
+
 function getWebdavClient() {
     if (!clientInstance) {
         const { server, username, password } = getStorageConfig();
@@ -44,6 +126,7 @@ function getWebdavClient() {
             username,
             password,
             maxRedirects: 0,
+            httpsAgent: getWebdavHttpsAgent(),
         });
     }
     return clientInstance;
@@ -69,7 +152,7 @@ function collectionPathForPropfind(dirPath) {
 }
 
 function resetWebdavClient() {
-    clientInstance = null;
+    resetWebdavTransport();
 }
 
 function sanitizeRemotePath(remotePath) {
@@ -148,7 +231,7 @@ async function httpPropfind(remotePath, depth) {
         data: PROPFIND_BODY,
         headers: { Depth: String(depth), 'Content-Type': 'application/xml' },
         validateStatus: () => true,
-        timeout: 25000,
+        timeout: getWebdavTimeoutMs(),
         maxRedirects: 0,
     });
     const body = typeof res.data === 'string' ? res.data : '';
@@ -253,16 +336,12 @@ async function ensureParentDirectory(remotePath) {
     if (!dir) return;
 
     const safeDir = sanitizeRemotePath(dir);
-    const visible = await remoteCollectionVisible(safeDir);
-    if (visible.visible) return;
-
     if (getTrustedStorageFolders().has(safeDir)) {
-        const diag = await diagnoseStorageFolder(safeDir);
-        const err = new Error(diag.summary);
-        err.code = 'STORAGE_UNAVAILABLE';
-        err.diagnose = diag;
-        throw err;
+        return;
     }
+
+    let visible = await remoteCollectionVisible(safeDir);
+    if (visible.visible) return;
 
     const client = getWebdavClient();
     try {
@@ -305,6 +384,20 @@ function enrichWebdavError(err) {
         e.code = 'STORAGE_UNAVAILABLE';
         return e;
     }
+    if (/ECONNABORTED|ETIMEDOUT|timeout of \d+ms exceeded/i.test(msg)) {
+        const e = new Error(
+            'Tiempo de espera agotado al subir a pCloud (WebDAV). Reintente en unos segundos; en Render puede subir STORAGE_WEBDAV_TIMEOUT_MS (ej. 180000) o revise red hacia webdav.pcloud.com.'
+        );
+        e.code = 'STORAGE_UNAVAILABLE';
+        return e;
+    }
+    if (/ECONNRESET|secure TLS connection|network socket disconnected/i.test(msg)) {
+        const e = new Error(
+            'Conexion a pCloud WebDAV se corto (TLS/red). El servidor reintentara automaticamente; si persiste, revise firewall, VPN, antivirus HTTPS o pruebe STORAGE_WEBDAV_FORCE_IPV4=1.'
+        );
+        e.code = 'STORAGE_UNAVAILABLE';
+        return e;
+    }
     if (/409|Conflict/i.test(msg)) {
         const e = new Error(
             'WebDAV devolvio 409 al subir: el servidor no ve la carpeta padre (coleccion). Si XELASOL ya existe en my.pcloud.com, apruebe el acceso WebDAV en el correo de pCloud y ejecute scripts/test-webdav-upload.js.'
@@ -333,7 +426,7 @@ async function authHintForSelfTest() {
         data: PROPFIND_BODY,
         headers: { Depth: '1', 'Content-Type': 'application/xml' },
         validateStatus: () => true,
-        timeout: 20000,
+        timeout: getWebdavTimeoutMs(),
         maxRedirects: 0,
     };
     const bad = await axios({
@@ -642,28 +735,111 @@ function candidateRemotePathByAttempt(initialPath, attempt) {
     return `${dir}/${stem}-${Date.now()}${ext}`;
 }
 
+async function httpPutRemoteFile(remotePath, buffer) {
+    const { server, username, password } = getStorageConfig();
+    const pathPart = remotePath.startsWith('/') ? remotePath : `/${remotePath}`;
+    const url = `${normalizeStorageServerUrl(server)}${pathPart}`;
+    const maxTries = storageUploadMaxRetries();
+    let lastErr = null;
+
+    for (let attempt = 1; attempt <= maxTries; attempt += 1) {
+        const agent = createWebdavHttpsAgent();
+        const axiosOpts = {
+            auth: { username, password },
+            timeout: getUploadTimeoutMs(buffer && buffer.length),
+            maxBodyLength: Infinity,
+            maxContentLength: Infinity,
+            headers: {
+                'Content-Type': 'application/octet-stream',
+                Connection: 'close',
+            },
+            validateStatus: () => true,
+            maxRedirects: 0,
+            httpsAgent: agent,
+        };
+        if (String(process.env.STORAGE_WEBDAV_FORCE_IPV4 || '').trim() === '1') {
+            axiosOpts.family = 4;
+        }
+
+        try {
+            const res = await axios.put(url, buffer, axiosOpts);
+            if (typeof agent.destroy === 'function') {
+                agent.destroy();
+            }
+            if (res.status >= 200 && res.status < 300) {
+                return;
+            }
+            const err = new Error(`WebDAV PUT HTTP ${res.status} en ${pathPart}`);
+            err.status = res.status;
+            if (res.status === 409) {
+                err.code = 'STORAGE_CONFLICT';
+            }
+            throw err;
+        } catch (err) {
+            if (typeof agent.destroy === 'function') {
+                agent.destroy();
+            }
+            lastErr = err;
+            const retryable = isRetryableStorageNetworkError(err);
+            if (!retryable || attempt >= maxTries) {
+                break;
+            }
+            resetWebdavTransport();
+            await sleepMs(storageRetryDelayMs(attempt));
+        }
+    }
+
+    throw lastErr;
+}
+
+async function putRemoteFileOnce(client, targetPath, buffer, opts) {
+    const skipLib = opts && opts.pcloudOnly;
+    const { server } = getStorageConfig();
+    if (isPcloudServer(server)) {
+        await httpPutRemoteFile(targetPath, buffer);
+        return;
+    }
+    if (skipLib) {
+        throw new Error('PUT HTTP no disponible para este servidor');
+    }
+    await client.putFileContents(targetPath, buffer, { overwrite: true });
+}
+
 /** PUT con reintentos: pCloud/WebDAV a veces responde 409 aunque exists() diga lo contrario. */
 async function putRemoteFileContentsResilient(client, initialPath, buffer, doOverwrite) {
+    const pcloud = isPcloudServer(getStorageConfig().server);
+
     if (doOverwrite) {
-        await removeRemoteFileIfExists(client, initialPath);
+        if (!pcloud) {
+            await removeRemoteFileIfExists(client, initialPath);
+        }
         try {
-            await client.putFileContents(initialPath, buffer, { overwrite: true });
+            await putRemoteFileOnce(client, initialPath, buffer, { pcloudOnly: pcloud });
             return initialPath;
         } catch (err) {
+            if (pcloud && isWebdavConflictError(err)) {
+                try {
+                    await removeRemoteFileIfExists(client, initialPath);
+                    await putRemoteFileOnce(client, initialPath, buffer, { pcloudOnly: true });
+                    return initialPath;
+                } catch (e2) {
+                    throw e2;
+                }
+            }
             if (!isWebdavConflictError(err)) {
                 throw err;
             }
         }
     }
 
-    const maxAttempts = 120;
+    const maxAttempts = pcloud ? 8 : 120;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
         const targetPath = candidateRemotePathByAttempt(initialPath, attempt);
         try {
-            if (attempt > 1 || doOverwrite) {
+            if (!pcloud && (attempt > 1 || doOverwrite)) {
                 await removeRemoteFileIfExists(client, targetPath);
             }
-            await client.putFileContents(targetPath, buffer, { overwrite: true });
+            await putRemoteFileOnce(client, targetPath, buffer, { pcloudOnly: pcloud });
             return targetPath;
         } catch (err) {
             if (isWebdavConflictError(err) && attempt < maxAttempts) {
@@ -674,8 +850,10 @@ async function putRemoteFileContentsResilient(client, initialPath, buffer, doOve
     }
 
     const fallback = candidateRemotePathByAttempt(initialPath, 999);
-    await removeRemoteFileIfExists(client, fallback);
-    await client.putFileContents(fallback, buffer, { overwrite: true });
+    if (!pcloud) {
+        await removeRemoteFileIfExists(client, fallback);
+    }
+    await putRemoteFileOnce(client, fallback, buffer, { pcloudOnly: pcloud });
     return fallback;
 }
 
@@ -711,6 +889,10 @@ async function uploadFromBuffer({ buffer, filename, folder, remote_path, overwri
             doOverwrite
         );
     } catch (uploadErr) {
+        const msg = String(uploadErr && uploadErr.message ? uploadErr.message : uploadErr);
+        if (/ECONNABORTED|ETIMEDOUT|socket hang up|network/i.test(msg)) {
+            resetWebdavClient();
+        }
         throw enrichWebdavError(uploadErr);
     }
 

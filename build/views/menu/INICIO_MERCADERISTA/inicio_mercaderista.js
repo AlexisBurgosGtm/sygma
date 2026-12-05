@@ -814,7 +814,7 @@ function mercaderista_subir_foto_hex(fileComp, nameOut) {
         filename: nameOut,
         folder: MERCADERISTA_STORAGE_FOLDER,
         overwrite: true,
-    }, { timeout: 120000 })).then((resp) => {
+    }, { timeout: 300000 })).then((resp) => {
         if (!resp.data || resp.data.ok !== true) throw new Error(resp.data?.error || 'upload');
         return nameOut;
     });
@@ -828,7 +828,7 @@ function mercaderista_subir_foto_normal(fileComp, nameOut) {
     formData.append('overwrite', 'true');
 
     return axios.post('/storage/upload-file', formData, {
-        timeout: 120000,
+        timeout: 300000,
     }).then((resp) => {
         if (!resp.data || resp.data.ok !== true) throw new Error(resp.data?.error || 'upload');
         return nameOut;

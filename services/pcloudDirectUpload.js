@@ -23,11 +23,67 @@ function getPcloudApiBase() {
     const fromEnv = String(process.env.PCLOUD_API_URL || '').trim().replace(/\/+$/, '');
     if (fromEnv) return fromEnv;
 
+    const dc = String(process.env.PCLOUD_DATACENTER || process.env.PCLOUD_API_REGION || '')
+        .trim()
+        .toUpperCase();
+    if (dc === 'EU' || dc === 'EAPI' || dc === 'EUROPE') {
+        return 'https://eapi.pcloud.com';
+    }
+    if (dc === 'US' || dc === 'API') {
+        return 'https://api.pcloud.com';
+    }
+
     const server = String(process.env.STORAGE_SERVER || '').toLowerCase();
     if (/ewebdav\.pcloud\.com/.test(server) || /eapi\.pcloud\.com/.test(server)) {
         return 'https://eapi.pcloud.com';
     }
     return 'https://api.pcloud.com';
+}
+
+function pcloudAuthFailureHint(apiBase, data, httpStatus) {
+    const server = String(process.env.STORAGE_SERVER || '').toLowerCase();
+    const hints = [];
+    const pcloudErr = String((data && (data.error || data.errormsg)) || '').trim();
+
+    if (/ewebdav\.pcloud\.com|eapi\.pcloud\.com/.test(server) && /api\.pcloud\.com/.test(apiBase)) {
+        hints.push('Cuenta EU (ewebdav): en Render defina PCLOUD_API_URL=https://eapi.pcloud.com o PCLOUD_DATACENTER=EU.');
+    }
+    if (/^https:\/\/webdav\.pcloud\.com/.test(server) && /eapi\.pcloud\.com/.test(apiBase)) {
+        hints.push('STORAGE_SERVER es US (webdav) pero la API usada es EU; unifique región.');
+    }
+    if (!process.env.PCLOUD_API_URL) {
+        hints.push(
+            'Subida directa usa la API HTTP (no WebDAV). Si WebDAV funciona pero directa no, casi siempre es región API: PCLOUD_API_URL=https://api.pcloud.com o https://eapi.pcloud.com.'
+        );
+    }
+    if (httpStatus === 403 || /captcha|rate|limit/i.test(pcloudErr)) {
+        hints.push('pCloud puede estar limitando peticiones desde la IP de Render; reintente o revise el mensaje exacto de pCloud.');
+    }
+    if (data && Number(data.result) === 2000) {
+        hints.push('result 2000: usuario/contraseña incorrectos o cuenta no válida para esa región de API (US vs EU).');
+    }
+    if (data && Number(data.result) === 1022) {
+        hints.push(
+            'result 1022: pCloud exige código de verificación (correo). Defina PCLOUD_AUTH en Render (token) o PCLOUD_LOGIN_CODE una vez. Genere token: node scripts/pcloud-get-auth.js'
+        );
+    }
+
+    return hints.length ? hints.join(' ') : undefined;
+}
+
+function getStaticPcloudAuth() {
+    return String(process.env.PCLOUD_AUTH || process.env.PCLOUD_API_AUTH || '').trim() || null;
+}
+
+async function validatePcloudAuthToken(auth) {
+    const base = getPcloudApiBase();
+    const res = await axios.get(`${base}/userinfo`, {
+        params: { auth },
+        timeout: 35000,
+        validateStatus: () => true,
+    });
+    const data = res.data || {};
+    return data.result === 0;
 }
 
 function resolveRemoteUploadPath({ filename, folder, remote_path }) {
@@ -72,23 +128,73 @@ async function fetchPcloudAuth() {
         return pcloudAuthCache.auth;
     }
 
+    const staticAuth = getStaticPcloudAuth();
+    if (staticAuth) {
+        try {
+            const valid = await validatePcloudAuthToken(staticAuth);
+            if (valid) {
+                pcloudAuthCache = { auth: staticAuth, at: now };
+                return staticAuth;
+            }
+        } catch (e) {
+            const err = new Error(
+                `No se pudo validar PCLOUD_AUTH: ${e.message || 'error'}. Ejecute node scripts/pcloud-get-auth.js`
+            );
+            err.code = 'STORAGE_AUTH';
+            err.api_base = getPcloudApiBase();
+            throw err;
+        }
+        const err = new Error(
+            'PCLOUD_AUTH expiró o no es válido. Genere uno nuevo: node scripts/pcloud-get-auth.js'
+        );
+        err.code = 'STORAGE_AUTH';
+        err.api_base = getPcloudApiBase();
+        err.hint = 'Agregue el token en Render como variable PCLOUD_AUTH (sin comillas).';
+        throw err;
+    }
+
     const base = getPcloudApiBase();
     const { username, password } = getStorageCredentials();
-    const res = await axios.get(`${base}/userinfo`, {
-        params: {
-            username,
-            password,
-            getauth: 1,
-            logout: 0,
-        },
-        timeout: 35000,
-        validateStatus: () => true,
-    });
+    const loginCode = String(process.env.PCLOUD_LOGIN_CODE || '').trim();
+    const params = {
+        username,
+        password,
+        getauth: 1,
+        logout: 0,
+        device: String(process.env.PCLOUD_DEVICE || 'SYGMA-XELASOL-Server').trim(),
+    };
+    if (loginCode) {
+        params.code = loginCode;
+    }
+
+    let res;
+    try {
+        res = await axios.get(`${base}/userinfo`, {
+            params,
+            timeout: 45000,
+            validateStatus: () => true,
+        });
+    } catch (networkErr) {
+        const err = new Error(
+            `No se alcanzó la API pCloud en ${base}: ${networkErr.message || 'error de red'}`
+        );
+        err.code = 'STORAGE_UNAVAILABLE';
+        err.api_base = base;
+        err.hint =
+            'Revise salida a Internet desde Render, firewall y que PCLOUD_API_URL no tenga typo.';
+        throw err;
+    }
 
     const data = res.data || {};
     if (data.result !== 0 || !data.auth) {
-        const err = new Error(data.error || 'No se pudo autenticar en la API de pCloud');
+        const pcloudErr = data.error || data.errormsg || 'No se pudo autenticar en la API de pCloud';
+        const err = new Error(`${pcloudErr} (API ${base}, HTTP ${res.status}, result ${data.result})`);
         err.code = res.status === 401 ? 'STORAGE_AUTH' : 'STORAGE_UNAVAILABLE';
+        err.api_base = base;
+        err.pcloud_result = data.result;
+        err.http_status = res.status;
+        const hint = pcloudAuthFailureHint(base, data, res.status);
+        if (hint) err.hint = hint;
         throw err;
     }
 
@@ -108,7 +214,11 @@ async function probeDirectUploadHealth() {
 
     try {
         getStorageCredentials();
-        checks.push({ name: 'config', ok: true, detail: apiBase });
+        checks.push({
+            name: 'config',
+            ok: true,
+            detail: `${apiBase} (user ${String(process.env.STORAGE_USER || '').slice(0, 3)}***)`,
+        });
     } catch (err) {
         checks.push({ name: 'config', ok: false, detail: err.message || 'STORAGE_CONFIG' });
         return {
@@ -236,11 +346,19 @@ async function probeDirectUploadHealth() {
             ok: false,
             detail: err.code || err.message || 'error',
         });
+        if (err.api_base) {
+            checks.push({ name: 'api_base', ok: false, detail: err.api_base });
+        }
+        if (err.pcloud_result != null) {
+            checks.push({ name: 'pcloud_result', ok: false, detail: String(err.pcloud_result) });
+        }
         return {
             ok: false,
             mode: 'directa',
             description: 'Subida directa cliente → API pCloud (/storage/direct-upload-init)',
-            api_base: apiBase,
+            api_base: err.api_base || apiBase,
+            hint: err.hint || null,
+            error_code: err.code || null,
             subida_directa_activa: settingOk,
             setting_valor: settingValor || null,
             checks,
