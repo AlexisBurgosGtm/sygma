@@ -73,13 +73,12 @@ let Navegar = {
             case 1:
                 return 'GERENCIA';
             case 3:
+            case 8:
                 return 'VENDEDOR';
             case 4:
                 return 'REPARTIDOR';
             case 5:
                 return 'DIGITADOR';
-            case 8:
-                return 'VENDEDOR_COMODIN';
             case 9:
                 return 'MERCADERISTA';
             default:
@@ -92,7 +91,6 @@ let Navegar = {
             case 'GERENCIA':
                 return 'js-nav-menu';
             case 'VENDEDOR':
-            case 'VENDEDOR_COMODIN':
             case 'MERCADERISTA':
                 return 'js-nav-menu_vendedor';
             case 'DIGITADOR':
@@ -152,6 +150,7 @@ let Navegar = {
                 Navegar.inicio_supervisor();
                 break;
             case 3:
+            case 8:
                 Navegar.inicio_vendedor();
                 break;
             case 4:
@@ -165,9 +164,6 @@ let Navegar = {
                 break;
             case 7:
                 Navegar.inicio_proveedor();
-                break;
-            case 8:
-                Navegar.inicio_vendedor();
                 break;
             case 9:
                 Navegar.inicio_mercaderista();

@@ -922,6 +922,59 @@ router.post('/buscar_cliente_sucursal_vendedor', async (req, res) => {
     execute.QueryToken(res, qry, token);
 });
 
+/** Vendedor comodín: búsqueda en sucursal con día y vendedor opcionales (vacío = todos). */
+router.post('/buscar_cliente_comodin_pedido', async (req, res) => {
+    const { token, sucursal, filtro, dia, codven } = req.body || {};
+    const emp = esc(String(sucursal || '').trim());
+    const f = esc(String(filtro || '').trim());
+    const diaRaw = String(dia || '').toUpperCase().trim();
+    const diaVal = diaRaw && diaRaw !== 'TODOS' ? diaVisitaClienteOk(dia) : '';
+    const ven = Number(codven) || 0;
+    if (!emp) {
+        execute.QueryToken(res, `SELECT TOP 0 CLIENTES.CODCLIENTE AS CODCLIENTE WHERE 1=0`, token);
+        return;
+    }
+
+    const parts = [`(CLIENTES.EMPNIT = '${emp}')`, `(CLIENTES.HABILITADO = 'SI')`];
+    if (diaVal) parts.push(`(CLIENTES.DIAVISITA = '${diaVal}')`);
+    if (ven > 0) parts.push(`(CLIENTES.CODEMPLEADO = ${ven})`);
+
+    if (f) {
+        const fNum = Number(f);
+        const esNum = f !== '' && !Number.isNaN(fNum) && String(fNum) === String(f).trim();
+        const search = [
+            `(CLIENTES.NOMBRE LIKE '%${f}%')`,
+            `(CLIENTES.NEGOCIO LIKE '%${f}%')`,
+            `(CLIENTES.NIT = '${f}')`,
+        ];
+        if (esNum) search.push(`(CLIENTES.CODCLIENTE = ${fNum})`);
+        parts.push(`(${search.join(' OR ')})`);
+    }
+
+    const qry = `
+        SELECT TOP 100
+            CLIENTES.CODCLIENTE,
+            CLIENTES.NIT,
+            CLIENTES.TELEFONO,
+            CLIENTES.TIPONEGOCIO,
+            CLIENTES.NEGOCIO,
+            CLIENTES.NOMBRE,
+            CLIENTES.DIRECCION,
+            CLIENTES.CODMUN,
+            ISNULL(MUNICIPIOS.DESMUN, '') AS DESMUN,
+            CLIENTES.CODEMPLEADO,
+            ISNULL(EMPLEADOS.NOMEMPLEADO, '') AS NOMEMPLEADO,
+            ISNULL(CLIENTES.CODRUTA, 0) AS CODRUTA,
+            CLIENTES.DIAVISITA AS VISITA
+        FROM CLIENTES
+        LEFT OUTER JOIN MUNICIPIOS ON CLIENTES.CODMUN = MUNICIPIOS.CODMUN
+        LEFT OUTER JOIN EMPLEADOS ON CLIENTES.CODEMPLEADO = EMPLEADOS.CODEMPLEADO
+        WHERE ${parts.join(' AND ')}
+        ORDER BY CLIENTES.NOMBRE
+    `;
+    execute.QueryToken(res, qry, token);
+});
+
 /** Reasigna cliente al vendedor en sesión: día de visita, CODEMPLEADO y CODRUTA. */
 router.post('/vendedor_reasignar_cliente', async (req, res) => {
     const { token, sucursal, codclie, codven, codruta, dia } = req.body || {};

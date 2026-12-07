@@ -1094,13 +1094,35 @@ function getView(mountEl){
                         <div class="ped-modal-detalle__header">
                             <div>
                                 <h5 class="negrita mb-0">Buscar cliente</h5>
-                                <small class="text-muted">Sucursal: todos los clientes habilitados</small>
+                                <small class="text-muted" id="lbBuscarReasignarSubtitulo">Sucursal: todos los clientes habilitados</small>
                             </div>
                             <button type="button" class="btn btn-sm btn-circle ped-modal-detalle__close hand" data-dismiss="modal" aria-label="Cerrar">
                                 <i class="fal fa-times"></i>
                             </button>
                         </div>
                         <div class="modal-body ped-modal-detalle__body">
+                            <div id="pedBuscarReasignarFiltrosComodin" class="row mb-3 d-none">
+                                <div class="col-6 col-md-5">
+                                    <label class="small text-muted mb-1">Día de visita</label>
+                                    <select class="form-control form-control-sm negrita" id="cmbBuscarReasignarDia">
+                                        <option value="">Todos los días</option>
+                                        <option value="LUNES">LUNES</option>
+                                        <option value="MARTES">MARTES</option>
+                                        <option value="MIERCOLES">MIERCOLES</option>
+                                        <option value="JUEVES">JUEVES</option>
+                                        <option value="VIERNES">VIERNES</option>
+                                        <option value="SABADO">SABADO</option>
+                                        <option value="DOMINGO">DOMINGO</option>
+                                        <option value="OTROS">OTROS</option>
+                                    </select>
+                                </div>
+                                <div class="col-6 col-md-7">
+                                    <label class="small text-muted mb-1">Vendedor</label>
+                                    <select class="form-control form-control-sm negrita" id="cmbBuscarReasignarVendedor">
+                                        <option value="0">Todos los vendedores</option>
+                                    </select>
+                                </div>
+                            </div>
                             <div class="input-group mb-3">
                                 <input type="search" autocomplete="off" class="form-control negrita" id="txtBuscarClienteReasignar"
                                     placeholder="Nombre, código cliente o NIT">
@@ -1118,6 +1140,8 @@ function getView(mountEl){
                                             <td>Negocio / Nombre</td>
                                             <td>Dirección</td>
                                             <td>Municipio</td>
+                                            <td class="ped-buscar-col-comodin d-none">Vendedor</td>
+                                            <td class="ped-buscar-col-comodin d-none">Día</td>
                                         </tr>
                                     </thead>
                                     <tbody id="tblDataBuscarClienteReasignar"></tbody>
@@ -2460,14 +2484,84 @@ function pedidos_cargar_departamentos_solicitud(coddeptoSelected, codmunSelected
 }
 
 var pedidos_reasign_cliente_sel = null;
+var pedidos_comodin_vendedores_cargados = false;
+
+function pedidos_es_vendedor_comodin() {
+    return Number(typeof GlobalNivelUsuario !== 'undefined' ? GlobalNivelUsuario : 0) === 8;
+}
+
+function pedidos_buscar_reasignar_colspan() {
+    return pedidos_es_vendedor_comodin() ? 6 : 4;
+}
 
 function pedidos_aplicar_visibilidad_reasignar_cliente() {
     const btn = pedidos_el('btnBuscarClienteReasignar');
     if (!btn) return;
-    const ok = (typeof vendedor_permite_reasignar_cliente === 'function')
+    const esComodin = pedidos_es_vendedor_comodin();
+    const ok = esComodin || ((typeof vendedor_permite_reasignar_cliente === 'function')
         ? vendedor_permite_reasignar_cliente()
-        : true;
+        : true);
     btn.classList.toggle('d-none', !ok);
+    if (ok && esComodin) {
+        btn.title = 'Buscar cliente (cualquier día o vendedor)';
+    }
+}
+
+function pedidos_cargar_vendedores_buscar_comodin() {
+    const cmb = pedidos_el('cmbBuscarReasignarVendedor');
+    if (!cmb) return;
+    if (pedidos_comodin_vendedores_cargados && cmb.options.length > 1) return;
+    cmb.innerHTML = '<option value="0">Todos los vendedores</option>';
+    if (typeof GF === 'undefined' || !GF.get_data_empleados_tipo_emp) return;
+    GF.get_data_empleados_tipo_emp(300, GlobalEmpnit)
+        .then((data) => {
+            const rows = (data && data.recordset) ? data.recordset : [];
+            rows
+                .filter((r) => {
+                    const p = Number(r.CODPUESTO);
+                    return p === 3 || p === 8;
+                })
+                .forEach((r) => {
+                    const cod = String(r.CODEMPLEADO ?? '').replace(/"/g, '&quot;');
+                    const nom = String(r.NOMEMPLEADO ?? '').replace(/</g, '&lt;');
+                    cmb.innerHTML += `<option value="${cod}">${nom}</option>`;
+                });
+            pedidos_comodin_vendedores_cargados = true;
+        })
+        .catch(() => {});
+}
+
+function pedidos_preparar_modal_buscar_reasignar() {
+    const esComodin = pedidos_es_vendedor_comodin();
+    pedidos_el('pedBuscarReasignarFiltrosComodin')?.classList.toggle('d-none', !esComodin);
+    (pedidos_host()?.querySelectorAll('.ped-buscar-col-comodin') || []).forEach((el) => {
+        el.classList.toggle('d-none', !esComodin);
+    });
+    const sub = pedidos_el('lbBuscarReasignarSubtitulo');
+    if (sub) {
+        sub.textContent = esComodin
+            ? 'Filtre por día y vendedor; al elegir un cliente inicia el pedido'
+            : 'Sucursal: todos los clientes habilitados';
+    }
+    const txt = pedidos_el('txtBuscarClienteReasignar');
+    if (txt) {
+        txt.placeholder = esComodin
+            ? 'Opcional: nombre, código o NIT (o use solo filtros)'
+            : 'Nombre, código cliente o NIT';
+    }
+    if (esComodin) pedidos_cargar_vendedores_buscar_comodin();
+}
+
+function pedidos_comodin_iniciar_pedido_desde_busqueda(tr) {
+    if (!tr) return;
+    const cod = tr.getAttribute('data-codclie') || '';
+    const nit = tr.getAttribute('data-nit') || '';
+    const nom = tr.getAttribute('data-nombre') || '';
+    const dir = tr.getAttribute('data-direccion') || '';
+    const tel = tr.getAttribute('data-telefono') || '';
+    if (!cod) return;
+    $('#modal_buscar_reasignar_cliente').modal('hide');
+    get_datos_cliente(cod, nit, nom, dir, tel);
 }
 
 function pedidos_modal_reasign_apilar() {
@@ -2498,6 +2592,7 @@ function pedidos_ensure_reasign_modals_en_body() {
 
 function pedidos_abrir_buscar_reasignar_cliente() {
     pedidos_ensure_reasign_modals_en_body();
+    pedidos_preparar_modal_buscar_reasignar();
     const tbody = pedidos_el('tblDataBuscarClienteReasignar');
     const txt = pedidos_el('txtBuscarClienteReasignar');
     if (tbody) tbody.innerHTML = '';
@@ -2512,22 +2607,31 @@ function pedidos_abrir_buscar_reasignar_cliente() {
 function pedidos_buscar_clientes_reasignar() {
     const filtro = String(pedidos_el('txtBuscarClienteReasignar')?.value || '').trim();
     const tbody = pedidos_el('tblDataBuscarClienteReasignar');
-    if (!filtro) {
+    const esComodin = pedidos_es_vendedor_comodin();
+    const colspan = pedidos_buscar_reasignar_colspan();
+    if (!esComodin && !filtro) {
         F.AvisoError('Escriba nombre, código o NIT');
         return;
     }
-    if (tbody) tbody.innerHTML = `<tr><td colspan="4">${GlobalLoader}</td></tr>`;
+    if (tbody) tbody.innerHTML = `<tr><td colspan="${colspan}">${GlobalLoader}</td></tr>`;
 
-    axios.post('/clientes/buscar_cliente_sucursal_vendedor', {
+    const url = esComodin ? '/clientes/buscar_cliente_comodin_pedido' : '/clientes/buscar_cliente_sucursal_vendedor';
+    const payload = {
         token: TOKEN,
         sucursal: GlobalEmpnit,
         filtro,
-    })
+    };
+    if (esComodin) {
+        payload.dia = pedidos_el('cmbBuscarReasignarDia')?.value || '';
+        payload.codven = Number(pedidos_el('cmbBuscarReasignarVendedor')?.value || 0);
+    }
+
+    axios.post(url, payload)
         .then((response) => {
             if (response.data === 'error') throw new Error('error');
             const rows = response.data.recordset || [];
             if (!rows.length) {
-                if (tbody) tbody.innerHTML = '<tr><td colspan="4" class="text-muted text-center py-3">Sin resultados</td></tr>';
+                if (tbody) tbody.innerHTML = `<tr><td colspan="${colspan}" class="text-muted text-center py-3">Sin resultados</td></tr>`;
                 return;
             }
             const esc = (v) => String(v ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
@@ -2537,19 +2641,35 @@ function pedidos_buscar_clientes_reasignar() {
                 const nom = esc(r.NOMBRE || '');
                 const dir = esc(r.DIRECCION || '');
                 const mun = esc(r.DESMUN || '');
+                const nit = esc(r.NIT || '');
+                const tel = esc(r.TELEFONO || '');
+                const vendedor = esc(r.NOMEMPLEADO || '');
+                const visita = esc(r.VISITA || '');
+                const extraComodin = esComodin
+                    ? `<td class="ped-buscar-col-comodin"><small>${vendedor || '—'}</small></td>
+                       <td class="ped-buscar-col-comodin"><small>${visita || '—'}</small></td>`
+                    : '';
                 html += `
                     <tr class="hand ped-reasign-row" data-codclie="${esc(r.CODCLIENTE)}"
+                        data-nit="${nit}" data-telefono="${tel}"
                         data-nombre="${nom}" data-negocio="${neg}" data-direccion="${dir}" data-municipio="${mun}">
                         <td class="negrita">${esc(r.CODCLIENTE)}</td>
                         <td><small class="d-block text-muted">${neg}</small><span class="negrita">${nom}</span></td>
                         <td><small>${dir}</small></td>
                         <td><small>${mun}</small></td>
+                        ${extraComodin}
                     </tr>`;
             });
             if (tbody) {
                 tbody.innerHTML = html;
                 tbody.querySelectorAll('.ped-reasign-row').forEach((tr) => {
-                    tr.addEventListener('click', () => pedidos_abrir_modal_dia_reasignar(tr));
+                    tr.addEventListener('click', () => {
+                        if (pedidos_es_vendedor_comodin()) {
+                            pedidos_comodin_iniciar_pedido_desde_busqueda(tr);
+                        } else {
+                            pedidos_abrir_modal_dia_reasignar(tr);
+                        }
+                    });
                 });
             }
         })
