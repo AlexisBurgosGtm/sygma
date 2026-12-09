@@ -1,6 +1,7 @@
 const execute = require('../connection');
 const express = require('express');
 const router = express.Router();
+const skusTiendaMarca = require('../services/skusTiendaMarca');
 
 const RPT_TIPOS_VENTA = `('FAC','FEF','FEC','FCP','FES','FPC')`;
 const RPT_TIPOS_NETAS = `('FAC','FEF','FEC','FCP','FES','FPC','DEV')`;
@@ -415,6 +416,84 @@ router.post("/BACKUP_goles_marcas_resumen_vendedor", async(req,res)=>{
     execute.QueryToken(res,qry,token);
      
 });
+/**
+ * SKUs por tienda (LOGRO) por sucursal + período + marca + vendedor(es).
+ * Body: sucursal, anio, mes|meses_periodo|tipo, codmarca (0=todas), codemp (0=todos) o idconcurso.
+ */
+router.post('/skus_tienda_vendedor_marca', async (req, res) => {
+    const {
+        token,
+        sucursal,
+        anio,
+        mes,
+        tipo,
+        meses_periodo,
+        codmarca,
+        codemp,
+        idconcurso,
+    } = req.body || {};
+
+    try {
+        let opts = null;
+        if (idconcurso) {
+            const id = parseInt(idconcurso, 10);
+            if (!Number.isFinite(id) || id <= 0) {
+                res.send({ ok: false, error: 'Concurso inválido' });
+                return;
+            }
+            const hdr = await execute.get_data_qry(`
+                SELECT TOP 1 C.EMPNIT, C.MES, C.ANIO,
+                    ISNULL(C.TIPO, 'MENSUAL') AS TIPO,
+                    ISNULL(C.MESES_PERIODO, '') AS MESES_PERIODO,
+                    ISNULL(C.CODMARCA, 0) AS CODMARCA
+                FROM CONCURSOS C
+                WHERE C.IDCONCURSO = ${id}
+            `, token);
+            const c = hdr && hdr.recordset && hdr.recordset[0];
+            if (!c) {
+                res.send({ ok: false, error: 'Concurso no encontrado' });
+                return;
+            }
+            const obj = await execute.get_data_qry(
+                `SELECT CODEMP FROM CONCURSOS_OBJETIVOS WHERE IDCONCURSO = ${id}`,
+                token
+            );
+            const codemps = (obj && obj.recordset ? obj.recordset : []).map((r) => r.CODEMP);
+            opts = {
+                emp: c.EMPNIT,
+                anio: c.ANIO,
+                mes: c.MES,
+                tipo: c.TIPO,
+                mesesPeriodo: c.MESES_PERIODO,
+                codmarca: c.CODMARCA,
+                codemps,
+            };
+        } else {
+            const emp = String(sucursal || '').trim();
+            if (!emp) {
+                res.send({ ok: false, error: 'Sucursal requerida' });
+                return;
+            }
+            opts = {
+                emp,
+                anio,
+                mes,
+                tipo,
+                mesesPeriodo: meses_periodo,
+                codmarca: codmarca != null ? codmarca : 0,
+                codemp: codemp != null ? codemp : 0,
+            };
+        }
+
+        const qry = skusTiendaMarca.sqlSkusTiendaVendedorMarcaResumen(opts);
+        const data = await execute.get_data_qry(qry, token);
+        res.send({ ok: true, recordset: (data && data.recordset) || [] });
+    } catch (e) {
+        console.error('[objetivos/skus_tienda_vendedor_marca]', e && e.message ? e.message : e);
+        res.send({ ok: false, error: 'No se pudo calcular SKUs por tienda' });
+    }
+});
+
 router.post("/select_objetivo_skus_tienda", async(req,res)=>{
    
     const { token, sucursal, codemp, mes, anio } = req.body;

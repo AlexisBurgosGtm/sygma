@@ -3,6 +3,7 @@
 const execute = require('../connection');
 const express = require('express');
 const router = express.Router();
+const skusTiendaMarca = require('../services/skusTiendaMarca');
 
 function sqlEsc(v) {
     return String(v == null ? '' : v).replace(/'/g, "''");
@@ -637,6 +638,14 @@ router.post('/seguimiento', async (req, res) => {
         }
         const emp = sqlEsc(String(c.EMPNIT || '').trim());
         const anio = sqlInt(c.ANIO);
+        const skusJoin = skusTiendaMarca.sqlSkusTiendaJoinSubquery({
+            emp: c.EMPNIT,
+            anio: c.ANIO,
+            mes: c.MES,
+            tipo: c.TIPO,
+            mesesPeriodo: c.MESES_PERIODO,
+            codmarca: c.CODMARCA,
+        });
         const qry = `
             SELECT
                 O.ID,
@@ -648,7 +657,8 @@ router.post('/seguimiento', async (req, res) => {
                 ISNULL(O.IMPORTE, 0) AS OBJ_IMPORTE,
                 ISNULL(VP.CLIENTES, 0) AS REAL_COBERTURA,
                 ISNULL(VP.TOTALPRECIO, 0) AS REAL_IMPORTE,
-                ISNULL(NP.NPROD, 0) AS NPROD
+                ISNULL(NP.NPROD, 0) AS NPROD,
+                ISNULL(SK.SKUS_TIENDA, 0) AS SKUS_TIENDA
             FROM CONCURSOS_OBJETIVOS O
             INNER JOIN CONCURSOS C ON C.IDCONCURSO = O.IDCONCURSO
             LEFT JOIN EMPLEADOS E ON E.CODEMPLEADO = O.CODEMP AND E.EMPNIT = C.EMPNIT
@@ -674,6 +684,7 @@ router.post('/seguimiento', async (req, res) => {
                 ) I ON I.ID_OBJETIVO = U.ID_OBJETIVO
                 GROUP BY U.ID_OBJETIVO, I.TOTALPRECIO
             ) VP ON VP.ID_OBJETIVO = O.ID
+            LEFT JOIN (${skusJoin}) SK ON SK.CODEMP = O.CODEMP
             WHERE O.IDCONCURSO = ${id}
             ORDER BY E.NOMEMPLEADO
         `;

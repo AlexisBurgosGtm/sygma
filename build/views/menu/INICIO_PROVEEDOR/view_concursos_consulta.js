@@ -131,7 +131,7 @@ function prov_conc_ir_seguimiento(id) {
 function prov_conc_cargar_seg() {
     const box = document.getElementById('tblDataProvConcursoSeg');
     if (!prov_conc_sel) return;
-    if (box) box.innerHTML = `<tr><td colspan="8" class="text-center">${typeof GlobalLoader !== 'undefined' ? GlobalLoader : 'Cargando...'}</td></tr>`;
+    if (box) box.innerHTML = `<tr><td colspan="9" class="text-center">${typeof GlobalLoader !== 'undefined' ? GlobalLoader : 'Cargando...'}</td></tr>`;
     axios.post(GlobalUrlCalls + '/concursos/seguimiento', { token: TOKEN, idconcurso: prov_conc_sel })
         .then((res) => {
             if (!res.data || res.data.ok === false) throw new Error((res.data && res.data.error) || 'error');
@@ -141,7 +141,7 @@ function prov_conc_cargar_seg() {
         .catch((e) => {
             prov_conc_seg_cache = [];
             if (box) {
-                box.innerHTML = `<tr><td colspan="8" class="text-center text-muted">${prov_conc_esc((e && e.message && e.message !== 'error') ? e.message : 'No se pudo cargar el seguimiento.')}</td></tr>`;
+                box.innerHTML = `<tr><td colspan="9" class="text-center text-muted">${prov_conc_esc((e && e.message && e.message !== 'error') ? e.message : 'No se pudo cargar el seguimiento.')}</td></tr>`;
             }
         });
 }
@@ -157,6 +157,7 @@ function prov_conc_seg_export_excel() {
         return {
             VENDEDOR: r.NOMEMPLEADO || r.CODEMP,
             MARCA: r.DESMARCA || 'TODAS',
+            'SKUS X TIENDA': Number(r.SKUS_TIENDA) || 0,
             'OBJ. COBERTURA': Number(r.OBJ_COBERTURA) || 0,
             'REAL COBERTURA': Number(r.REAL_COBERTURA) || 0,
             '% COBERTURA': pctCob,
@@ -230,7 +231,7 @@ function prov_conc_pintar_seg(rows) {
     const box = document.getElementById('tblDataProvConcursoSeg');
     if (!box) return;
     if (!rows.length) {
-        box.innerHTML = '<tr><td colspan="8" class="text-center text-muted">Sin objetivos para comparar.</td></tr>';
+        box.innerHTML = '<tr><td colspan="9" class="text-center text-muted">Sin objetivos para comparar.</td></tr>';
         return;
     }
     box.innerHTML = rows.map((r) => {
@@ -244,6 +245,7 @@ function prov_conc_pintar_seg(rows) {
                 <span class="text-primary hand negrita conc-vend-link" onclick="event.stopPropagation(); prov_conc_seg_det_abrir(${idObj})" title="Ver productos vendidos">${prov_conc_esc(r.NOMEMPLEADO || r.CODEMP)}</span>${sinProd ? ' <span class="small text-muted">(sin productos)</span>' : ''}
             </td>
             <td>${prov_conc_esc(r.DESMARCA || '—')}</td>
+            <td class="text-right negrita text-success">${F.setNumero((Number(r.SKUS_TIENDA) || 0).toFixed(2))}</td>
             <td class="text-right">${Number(r.OBJ_COBERTURA) || 0}</td>
             <td class="text-right negrita">${Number(r.REAL_COBERTURA) || 0}</td>
             <td class="text-right"><span class="conc-pct ${prov_conc_pctClass(pctCob)}">${pctCob}%</span></td>
@@ -328,6 +330,7 @@ function getView() {
                                     <tr>
                                         <th>VENDEDOR</th>
                                         <th>MARCA</th>
+                                        <th class="text-right">SKUS X TIENDA</th>
                                         <th class="text-right">OBJ. COB.</th>
                                         <th class="text-right">REAL COB.</th>
                                         <th class="text-right">% COB.</th>
@@ -337,7 +340,7 @@ function getView() {
                                     </tr>
                                 </thead>
                                 <tbody id="tblDataProvConcursoSeg">
-                                    <tr><td colspan="8" class="text-center text-muted">Cargando...</td></tr>
+                                    <tr><td colspan="9" class="text-center text-muted">Cargando...</td></tr>
                                 </tbody>
                             </table>
                         </div>
