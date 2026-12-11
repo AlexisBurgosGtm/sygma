@@ -51,11 +51,11 @@ function ven_conc_cargar() {
     const box = document.getElementById('tblDataVenConcursos');
     const cod = ven_conc_codemp();
     if (!cod) {
-        if (box) box.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No se identificó al vendedor en sesión.</td></tr>';
+        if (box) box.innerHTML = '<tr><td colspan="10" class="text-center text-muted">No se identificó al vendedor en sesión.</td></tr>';
         return;
     }
     if (box) {
-        box.innerHTML = `<tr><td colspan="9" class="text-center">${typeof GlobalLoader !== 'undefined' ? GlobalLoader : 'Cargando...'}</td></tr>`;
+        box.innerHTML = `<tr><td colspan="10" class="text-center">${typeof GlobalLoader !== 'undefined' ? GlobalLoader : 'Cargando...'}</td></tr>`;
     }
     axios.post(GlobalUrlCalls + '/concursos/vendedor_resumen', { token: TOKEN, ...ven_conc_filtros() })
         .then((res) => {
@@ -66,7 +66,7 @@ function ven_conc_cargar() {
         .catch((e) => {
             ven_conc_cache = [];
             if (box) {
-                box.innerHTML = `<tr><td colspan="9" class="text-center text-muted">${ven_conc_esc((e && e.message && e.message !== 'error') ? e.message : 'No se pudieron cargar los concursos.')}</td></tr>`;
+                box.innerHTML = `<tr><td colspan="10" class="text-center text-muted">${ven_conc_esc((e && e.message && e.message !== 'error') ? e.message : 'No se pudieron cargar los concursos.')}</td></tr>`;
             }
         });
 }
@@ -83,7 +83,7 @@ function ven_conc_pintar() {
         return t.indexOf(q) >= 0;
     });
     if (!rows.length) {
-        box.innerHTML = '<tr><td colspan="9" class="text-center text-muted">No tiene concursos asignados en este mes.</td></tr>';
+        box.innerHTML = '<tr><td colspan="10" class="text-center text-muted">No tiene concursos asignados en este mes.</td></tr>';
         return;
     }
     box.innerHTML = rows.map((r) => {
@@ -95,6 +95,7 @@ function ven_conc_pintar() {
         const pctCob = ven_conc_pct(realCob, objCob);
         const pctImp = ven_conc_pct(realImp, objImp);
         const faltan = ven_conc_faltanCob(realCob, objCob);
+        const skusTienda = Number(r.SKUS_TIENDA) || 0;
         const on = String(r.ACTIVO || 'NO').toUpperCase() === 'SI';
         const faltanCls = faltan > 0 ? 'text-danger negrita' : 'text-success';
         return `
@@ -103,6 +104,7 @@ function ven_conc_pintar() {
                     <div class="negrita text-primary">${ven_conc_esc(r.NOMBRE)}</div>
                     <small class="text-muted">${ven_conc_esc(r.DESMARCA || '—')}${on ? '' : ' · Inactivo'}</small>
                 </td>
+                <td class="text-right negrita text-success">${F.setNumero(skusTienda.toFixed(2))}</td>
                 <td class="text-right">${objCob}</td>
                 <td class="text-right negrita">${realCob}</td>
                 <td class="text-right ${faltanCls}">${faltan}</td>
@@ -207,6 +209,7 @@ function getView(mountEl) {
                             <thead class="bg-base text-white">
                                 <tr>
                                     <th rowspan="2">CONCURSO</th>
+                                    <th rowspan="2" class="text-right">SKUS X TIENDA</th>
                                     <th colspan="4" class="text-center border-left">COBERTURA (clientes)</th>
                                     <th colspan="3" class="text-center border-left">IMPORTE</th>
                                     <th rowspan="2" style="width:1.5rem;"></th>
@@ -222,7 +225,7 @@ function getView(mountEl) {
                                 </tr>
                             </thead>
                             <tbody id="tblDataVenConcursos">
-                                <tr><td colspan="9" class="text-center text-muted">Cargando...</td></tr>
+                                <tr><td colspan="10" class="text-center text-muted">Cargando...</td></tr>
                             </tbody>
                         </table>
                     </div>

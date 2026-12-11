@@ -99,7 +99,7 @@ sygma_syncDarkModeButton();
 
 
 
-let versionapp = "M.09.12.26 12:24"
+let versionapp = "M.10.12.26 18:00"
 
 
 if (!window.SYGMA_IS_TAB_FRAME) {

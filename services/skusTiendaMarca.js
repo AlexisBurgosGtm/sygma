@@ -118,9 +118,55 @@ function sqlSkusTiendaJoinSubquery(opts) {
     `;
 }
 
+/**
+ * SKUs por tienda del vendedor en sesión, correlacionado con fila CONCURSOS C (período y marca del concurso).
+ * Alias de tabla requerido: C (CONCURSOS).
+ */
+function sqlSkusTiendaOuterApplyConcurso(codemp) {
+    const ven = sqlInt(codemp);
+    return `
+        OUTER APPLY (
+            SELECT
+                CAST(SUM(T.SKUS_CLIE) AS FLOAT) / NULLIF(COUNT(*), 0) AS SKUS_TIENDA
+            FROM (
+                SELECT
+                    D.CODCLIENTE,
+                    COUNT(DISTINCT DP.CODPROD) AS SKUS_CLIE
+                FROM DOCUMENTOS D
+                INNER JOIN TIPODOCUMENTOS TD ON D.CODDOC = TD.CODDOC AND D.EMPNIT = TD.EMPNIT
+                INNER JOIN DOCPRODUCTOS DP
+                    ON D.EMPNIT = DP.EMPNIT
+                    AND D.CODDOC = DP.CODDOC
+                    AND D.CORRELATIVO = DP.CORRELATIVO
+                INNER JOIN PRODUCTOS P ON P.CODPROD = DP.CODPROD
+                WHERE D.EMPNIT = C.EMPNIT
+                    AND D.ANIO = C.ANIO
+                    AND D.CODEMP = ${ven}
+                    AND D.STATUS <> 'A'
+                    AND TD.TIPODOC IN ${RPT_TIPOS_VENTA}
+                    AND D.CODCLIENTE IS NOT NULL
+                    AND D.CODCLIENTE > 0
+                    AND (
+                        (ISNULL(C.TIPO, 'MENSUAL') = 'MENSUAL' AND D.MES = C.MES)
+                        OR (
+                            ISNULL(C.TIPO, 'MENSUAL') = 'PERIODO'
+                            AND EXISTS (
+                                SELECT 1 FROM STRING_SPLIT(ISNULL(C.MESES_PERIODO, ''), ',') ss
+                                WHERE TRY_CAST(LTRIM(RTRIM(ss.value)) AS INT) = D.MES
+                            )
+                        )
+                    )
+                    AND (ISNULL(C.CODMARCA, 0) = 0 OR P.CODMARCA = C.CODMARCA)
+                GROUP BY D.CODCLIENTE
+            ) T
+        ) SK
+    `;
+}
+
 module.exports = {
     sqlSkusTiendaVendedorMarcaResumen,
     sqlSkusTiendaJoinSubquery,
+    sqlSkusTiendaOuterApplyConcurso,
     parseMesesPeriodo,
     tipoConcurso,
     sqlInt,

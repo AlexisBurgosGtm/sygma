@@ -563,6 +563,7 @@ router.post('/vendedor_resumen', async (req, res) => {
         return;
     }
     try {
+        const skusApply = skusTiendaMarca.sqlSkusTiendaOuterApplyConcurso(ven);
         const qry = `
             SELECT
                 C.IDCONCURSO,
@@ -575,9 +576,11 @@ router.post('/vendedor_resumen', async (req, res) => {
                 ISNULL(O.IMPORTE, 0) AS OBJ_IMPORTE,
                 ISNULL(VP.CLIENTES, 0) AS REAL_COBERTURA,
                 ISNULL(VP.TOTALPRECIO, 0) AS REAL_IMPORTE,
-                ISNULL(NP.NPROD, 0) AS NPROD
+                ISNULL(NP.NPROD, 0) AS NPROD,
+                ISNULL(SK.SKUS_TIENDA, 0) AS SKUS_TIENDA
             FROM CONCURSOS C
             INNER JOIN CONCURSOS_OBJETIVOS O ON O.IDCONCURSO = C.IDCONCURSO AND O.CODEMP = ${ven}
+            ${skusApply}
             LEFT JOIN MARCAS M ON M.CODMARCA = C.CODMARCA
             LEFT JOIN (
                 SELECT IDCONCURSO, COUNT(*) AS NPROD
