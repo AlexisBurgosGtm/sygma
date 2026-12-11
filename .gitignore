@@ -1,5 +1,4 @@
 data/vapid-keys.json
-.envx
-.env2
+.env
 garbage.md
 node_modules
